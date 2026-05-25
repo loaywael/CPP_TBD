@@ -1,0 +1,40 @@
+# Use official NVIDIA TensorRT NGC container with TensorRT 10.1.0, CUDA 12.4, cuDNN 9.1
+FROM nvcr.io/nvidia/tensorrt:24.05-py3
+
+# Avoid interactive prompts during apt installs
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Update and install required dependencies
+# Including OpenCV, FFmpeg, GStreamer, and building tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    git \
+    pkg-config \
+    gdb \
+    curl \
+    # OpenCV and video IO backends (FFmpeg, GStreamer)
+    libopencv-dev \
+    libavcodec-dev \
+    libavformat-dev \
+    libswscale-dev \
+    libavutil-dev \
+    libgstreamer1.0-dev \
+    libgstreamer-plugins-base1.0-dev \
+    gstreamer1.0-plugins-base \
+    gstreamer1.0-plugins-good \
+    gstreamer1.0-plugins-bad \
+    gstreamer1.0-plugins-ugly \
+    gstreamer1.0-libav \
+    # Additional system utilities
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set up working directory inside the container
+WORKDIR /workspace
+
+# Set environment variables for compiler optimizations
+ENV CXXFLAGS="-O3 -march=native"
+
+# Default command to run bash
+CMD ["/bin/bash"]

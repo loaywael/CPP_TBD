@@ -1,0 +1,25 @@
+version: "3.8"
+
+services:
+  inference-engine:
+    build:
+      context: .
+      dockerfile: DockerFile
+    container_name: trt_inference_engine
+    network_mode: host
+    ipc: host
+    tty: true
+    stdin_open: true
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [ gpu, utility ]
+    volumes:
+      - .:/workspace
+    environment:
+      - DISPLAY=${DISPLAY}
+      - QT_X11_NO_MITSHM=1
+    working_dir: /workspace
