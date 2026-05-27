@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   inference-engine:
     build:
@@ -16,10 +14,10 @@ services:
           devices:
             - driver: nvidia
               count: all
-              capabilities: [ gpu, utility ]
+              capabilities: [ gpu, compute, utility ]
     volumes:
       - .:/workspace
     environment:
-      - DISPLAY=${DISPLAY}
+      - DISPLAY=x11
       - QT_X11_NO_MITSHM=1
     working_dir: /workspace

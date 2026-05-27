@@ -5,6 +5,7 @@
 #include <vector>
 #include <cuda_runtime_api.h>
 
+
 namespace trt {
 
 class IPreprocessor {
@@ -16,7 +17,7 @@ public:
 class IPostprocessor {
 public:
     virtual ~IPostprocessor() = default;
-    virtual std::vector<Detection> process(const void* device_buffer, const cv::Size& orig_size, float conf_thresh, float nms_thresh) = 0;
+    virtual std::vector<Detection> process(const void* device_buffer, const cv::Size& orig_size) = 0;
 };
 
 class IModel {
@@ -34,7 +35,7 @@ public:
     virtual void registerModel(std::shared_ptr<IModel> model, 
                                std::shared_ptr<IPreprocessor> preprocessor, 
                                std::shared_ptr<IPostprocessor> postprocessor) = 0;
-    virtual std::vector<Detection> runInference(const Frame& frame, float conf_thresh, float nms_thresh, cudaStream_t stream = nullptr) = 0;
+    virtual std::vector<Detection> runInference(const Frame& frame, cudaStream_t stream = nullptr) = 0;
 };
 
 } // namespace trt

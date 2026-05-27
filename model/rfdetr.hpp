@@ -5,7 +5,13 @@
 #include <memory>
 #include <vector>
 
+
 namespace trt {
+
+struct RFDetrOutputs {
+    void* dets_buffer = nullptr;
+    void* labels_buffer = nullptr;
+};
 
 class RFDetrModel : public IModel {
 public:
@@ -16,6 +22,11 @@ public:
     void* getInputBuffer() const override;
     void* getOutputBuffer() const override;
     bool infer(cudaStream_t stream = nullptr) override;
+
+    int getInputWidth() const { return m_input_width; }
+    int getInputHeight() const { return m_input_height; }
+    int getMaxBoxes() const { return m_max_boxes; }
+    int getNumClasses() const { return m_num_classes; }
 
 private:
     void clear();
@@ -31,9 +42,16 @@ private:
     std::unique_ptr<nvinfer1::IExecutionContext> m_context;
 
     void* m_input_buffer = nullptr;
-    void* m_output_buffer = nullptr;
+    void* m_dets_buffer = nullptr;
+    void* m_labels_buffer = nullptr;
+    RFDetrOutputs m_outputs;
+    
     std::string m_input_name;
-    std::string m_output_name;
+
+    int m_input_width = 512;
+    int m_input_height = 512;
+    int m_max_boxes = 300;
+    int m_num_classes = 91;
 };
 
 } // namespace trt

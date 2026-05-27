@@ -1,8 +1,9 @@
 #include "core/interfaces.hpp"
 #include "engine/trt_engine.hpp"
-#include "plugins/rf_detr_preprocessor.hpp"
-#include "plugins/rf_detr_postprocessor.hpp"
-#include "model/rf_detr_model.hpp"
+#include "plugins/preprocessor.hpp"
+#include "plugins/postprocessor.hpp"
+#include "model/rfdetr.hpp"
+#include "utils/annotations.hpp"
 
 #include <iostream>
 #include <thread>
@@ -13,6 +14,10 @@
 #include <chrono>
 #include <csignal>
 #include <memory>
+#include <iomanip>
+#include <filesystem>
+
+
 
 // Atomic flag for graceful termination (Ctrl+C)
 std::atomic<bool> g_running(true);
@@ -91,6 +96,8 @@ void captureThreadFunc(const std::string& rtsp_url, SafeQueue<trt::Frame>& queue
     int64_t frame_count = 0;
     int synth_width = 1280;
     int synth_height = 720;
+    float iou_thresh = 0.5f;
+    float conf_thresh = 0.3f;
     int shape_x = 100;
     int shape_y = 150;
     int dx = 5;
@@ -183,7 +190,7 @@ void inferenceThreadFunc(std::shared_ptr<trt::IEngine> engine, SafeQueue<trt::Fr
         
         // Execute inference
         // In this workspace, standard thresholds: conf = 0.25f, nms = 0.45f
-        std::vector<trt::Detection> detections = engine->runInference(frame, 0.25f, 0.45f, stream);
+        std::vector<trt::Detection> detections = engine->runInference(frame, stream);
         
         auto end_infer = std::chrono::steady_clock::now();
         double latency = std::chrono::duration<double, std::ratio<1, 1000>>(end_infer - start_infer).count();
@@ -203,7 +210,7 @@ void inferenceThreadFunc(std::shared_ptr<trt::IEngine> engine, SafeQueue<trt::Fr
                       << " | Active Queue Size: " << queue.size() << "\n";
         }
 
-        // Overlay detections in console output or save as output frame
+        // Overlay detections in console output
         for (const auto& det : detections) {
             std::cout << "  -> Frame #" << frame.frame_id 
                       << " | Detected: Class " << det.class_id 
@@ -215,6 +222,18 @@ void inferenceThreadFunc(std::shared_ptr<trt::IEngine> engine, SafeQueue<trt::Fr
 
     cudaStreamDestroy(stream);
     std::cout << "[Inference] Inference thread terminated successfully.\n";
+}
+
+/**
+ * @brief Checks whether the target stream source is a local video file.
+ */
+bool isVideoFile(const std::string& path) {
+    if (path == "synthetic" || path.empty()) return false;
+    size_t dot_idx = path.find_last_of(".");
+    if (dot_idx == std::string::npos) return false;
+    std::string ext = path.substr(dot_idx);
+    for (auto& c : ext) c = std::tolower(c);
+    return (ext == ".mp4" || ext == ".avi" || ext == ".mkv" || ext == ".mov" || ext == ".mpv");
 }
 
 int main(int argc, char* argv[]) {
@@ -238,10 +257,6 @@ int main(int argc, char* argv[]) {
 
     std::cout << "[System] Initializing TensorRT components...\n";
     
-    // Instantiate concrete implementations (SRP & DIP)
-    auto engine = std::make_shared<trt::TrtEngine>();
-    auto preprocessor = std::make_shared<trt::RFDetrPreprocessor>();
-    auto postprocessor = std::make_shared<trt::RFDetrPostprocessor>(80, 300, 640, 640);
     auto model = std::make_shared<trt::RFDetrModel>();
 
     // Check if the engine file exists, otherwise warn and output compilation guidance
@@ -254,26 +269,144 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    // Initialize the engine with injected dependencies (DIP)
+    // Retrieve dynamically discovered properties from the compiled engine
+    int input_w = model->getInputWidth();
+    int input_h = model->getInputHeight();
+    int num_classes = model->getNumClasses();
+    int max_boxes = model->getMaxBoxes();
+
+    std::cout << "[System] Engine Configured Dynamically:\n"
+              << "  -> Resolution:  " << input_w << "x" << input_h << "\n"
+              << "  -> Max Queries: " << max_boxes << "\n"
+              << "  -> Classes:     " << num_classes << "\n";
+
+    // Instantiate concrete implementations with dynamic metadata
+    auto engine = std::make_shared<trt::TrtEngine>();
+    auto preprocessor = std::make_shared<trt::RFDetrPreprocessor>(input_w, input_h);
+    
+    // Threshold hyperparameters are passed once at initialization
+    auto postprocessor = std::make_shared<trt::RFDetrPostprocessor>(num_classes, max_boxes, input_w, input_h, conf_thresh, iou_thresh);
+
+    // Initialize the engine with injected dependencies
     engine->registerModel(model, preprocessor, postprocessor);
 
-    // Create safe communications frame queue
-    SafeQueue<trt::Frame> frame_queue;
+    if (isVideoFile(rtsp_url)) {
+        std::cout << "[System] Sequential video processing mode active for: " << rtsp_url << "\n";
+        cv::VideoCapture cap(rtsp_url, cv::CAP_FFMPEG);
+        if (!cap.isOpened()) {
+            std::cerr << "[System] ERROR: Failed to open video file: " << rtsp_url << "\n";
+            return 1;
+        }
 
-    std::cout << "[System] Starting capture and inference threads...\n";
-    
-    // Spawn threads
-    std::thread capture_thread(captureThreadFunc, rtsp_url, std::ref(frame_queue));
-    std::thread inference_thread(inferenceThreadFunc, engine, std::ref(frame_queue));
+        double video_fps = cap.get(cv::CAP_PROP_FPS);
+        if (video_fps <= 0.0) video_fps = 30.0;
+        int width = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH));
+        int height = static_cast<int>(cap.get(cv::CAP_PROP_FRAME_HEIGHT));
 
-    // Wait for shutdown trigger
-    while (g_running) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        // Ensure output directory exists
+        std::filesystem::create_directories("output");
+        
+        // Extract base name of input file to construct output file path
+        std::filesystem::path input_path(rtsp_url);
+        std::string out_filename = input_path.stem().string() + "_annotated.mp4";
+        std::string output_path = "output/" + out_filename;
+
+        std::cout << "[System] Saving annotated video to: " << output_path << " (" << width << "x" << height << " @ " << video_fps << " FPS)\n";
+
+        cv::VideoWriter writer(
+            output_path,
+            cv::VideoWriter::fourcc('m', 'p', '4', 'v'),
+            video_fps,
+            cv::Size(width, height)
+        );
+
+        if (!writer.isOpened()) {
+            std::cerr << "[System] ERROR: Failed to create video writer at: " << output_path << "\n";
+            return 1;
+        }
+
+        cudaStream_t stream;
+        cudaStreamCreate(&stream);
+
+        int frame_count = 0;
+        double total_latency_ms = 0.0;
+        auto start_time = std::chrono::steady_clock::now();
+
+        while (g_running) {
+            trt::Frame frame;
+            frame.frame_id = ++frame_count;
+            frame.timestamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()
+            ).count();
+            frame.stream_id = rtsp_url;
+
+            if (!cap.read(frame.image)) {
+                std::cout << "[System] Reached End of File (EOF) or stream finished.\n";
+                break;
+            }
+
+            auto start_infer = std::chrono::steady_clock::now();
+            std::vector<trt::Detection> detections = engine->runInference(frame, stream);
+            auto end_infer = std::chrono::steady_clock::now();
+            
+            double latency = std::chrono::duration<double, std::ratio<1, 1000>>(end_infer - start_infer).count();
+            total_latency_ms += latency;
+
+            // Print detections to console if any are found
+            for (const auto& det : detections) {
+                std::cout << "  -> [Sequential] Frame #" << frame.frame_id 
+                          << " | Detected: Class " << det.class_id 
+                          << " | Conf: " << std::fixed << std::setprecision(2) << det.confidence
+                          << " | Box: [" << det.bbox.x << ", " << det.bbox.y 
+                          << ", " << det.bbox.width << ", " << det.bbox.height << "]\n";
+            }
+
+            // Perform premium visualization using utils
+            trt::drawDetections(frame.image, detections);
+
+            // Calculate and overlay current FPS (running average or instantaneous)
+            double current_fps = 1000.0 / (latency > 0.0 ? latency : 1.0);
+            trt::drawFPS(frame.image, current_fps);
+
+            writer.write(frame.image);
+
+            if (frame_count % 30 == 0) {
+                double avg_latency = total_latency_ms / frame_count;
+                std::cout << "[Inference] Processed frame #" << frame_count 
+                          << " | Current Frame FPS: " << std::fixed << std::setprecision(1) << current_fps
+                          << " | Avg Latency: " << std::setprecision(2) << avg_latency << " ms\n";
+            }
+        }
+
+        auto end_time = std::chrono::steady_clock::now();
+        double total_elapsed = std::chrono::duration<double>(end_time - start_time).count();
+        double overall_fps = frame_count / (total_elapsed > 0.0 ? total_elapsed : 1.0);
+
+        cap.release();
+        writer.release();
+        cudaStreamDestroy(stream);
+        std::cout << "[System] Video processing completed successfully.\n";
+        std::cout << "[System] Overall Stats: Total Frames: " << frame_count 
+                  << " | Total Time: " << std::fixed << std::setprecision(2) << total_elapsed << "s"
+                  << " | Overall Processing Speed: " << std::setprecision(1) << overall_fps << " FPS\n";
+    } else {
+        SafeQueue<trt::Frame> frame_queue;
+
+        std::cout << "[System] Starting capture and inference threads...\n";
+        
+        // Spawn threads
+        std::thread capture_thread(captureThreadFunc, rtsp_url, std::ref(frame_queue));
+        std::thread inference_thread(inferenceThreadFunc, engine, std::ref(frame_queue));
+
+        // Wait for shutdown trigger
+        while (g_running) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+
+        // Join threads on shutdown
+        if (capture_thread.joinable()) capture_thread.join();
+        if (inference_thread.joinable()) inference_thread.join();
     }
-
-    // Join threads on shutdown
-    if (capture_thread.joinable()) capture_thread.join();
-    if (inference_thread.joinable()) inference_thread.join();
 
     std::cout << "[System] Pipeline shut down safely and cleanly. GPU resources released.\n";
     std::cout << "========================================================================\n";

@@ -40,11 +40,11 @@ find_package(Threads REQUIRED)
 # Define pipeline executable targets
 add_executable(trt_inference_pipeline
     main.cpp
-    core/interfaces.cpp
     engine/trt_engine.cpp
-    model/rf_detr_model.cpp
-    plugins/rf_detr_preprocessor.cpp
-    plugins/rf_detr_postprocessor.cpp
+    model/rfdetr.cpp
+    plugins/preprocessor.cpp
+    plugins/postprocessor.cpp
+    utils/annotations.cpp
 )
 
 # Connect everything under target specifications
