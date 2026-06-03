@@ -1,97 +1,174 @@
-#include "postprocessor.hpp"
-#include "../model/rfdetr.hpp"
-#include <iostream>
+/**
+ * @file postprocessor.cpp
+ * @brief RF-DETR Postprocessor component implementation containing box processing and custom NMS algorithms.
+ * 
+ * Part of the TensorRT Inference Pipeline for RF-DETR.
+ * 
+ * @author Loay Wael (loaywael@github.com)
+ * @date 2026
+ * 
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * 
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ * 
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
+#include "postprocessor.hpp"
+#include <iostream>
+#include <algorithm>
+#include <cmath>
 
 namespace trt {
 
-RFDetrPostprocessor::RFDetrPostprocessor(
-    int num_classes, 
-    int max_boxes, 
-    int target_width, 
-    int target_height, 
-    float conf_thresh, 
-    float nms_thresh)
-    : m_num_classes(num_classes), 
-      m_max_boxes(max_boxes), 
-      m_target_width(target_width), 
-      m_target_height(target_height), 
-      m_conf_thresh(conf_thresh), 
-      m_nms_thresh(nms_thresh) {}
+float computeIoU(const cv::Rect& rect_a, const cv::Rect& rect_b) {
+    int si32_x1 = std::max(rect_a.x, rect_b.x);
+    int si32_y1 = std::max(rect_a.y, rect_b.y);
+    int si32_x2 = std::min(rect_a.x + rect_a.width, rect_b.x + rect_b.width);
+    int si32_y2 = std::min(rect_a.y + rect_a.height, rect_b.y + rect_b.height);
 
-std::vector<Detection> RFDetrPostprocessor::process(const void* device_buffer, const cv::Size& orig_size) {
-    std::vector<Detection> detections;
-    if (!device_buffer) return detections;
+    int si32_intersection_w = std::max(0, si32_x2 - si32_x1);
+    int si32_intersection_h = std::max(0, si32_y2 - si32_y1);
 
-    const RFDetrOutputs* outputs = static_cast<const RFDetrOutputs*>(device_buffer);
-    if (!outputs || !outputs->dets_buffer || !outputs->labels_buffer) {
-        std::cerr << "[Postprocessor] Error: Null output pointers" << std::endl;
-        return detections;
+    float fp32_intersection_area = static_cast<float>(si32_intersection_w * si32_intersection_h);
+    float fp32_a_area = static_cast<float>(rect_a.width * rect_a.height);
+    float fp32_b_area = static_cast<float>(rect_b.width * rect_b.height);
+    float fp32_union_area = fp32_a_area + fp32_b_area - fp32_intersection_area;
+
+    if (fp32_union_area <= 0) return 0.0f;
+
+    float fp32_iou = fp32_intersection_area / fp32_union_area;
+    return fp32_iou;
+}
+
+void boxNMS(
+    std::vector<cv::Rect>& vrect_boxes,
+    std::vector<float>& vfp32_scores,
+    float fp32_conf_thresh,
+    float fp32_iou_thresh,
+    std::vector<int>& vsi32_keep
+) {
+    std::vector<std::pair<int, float>> vpair_candidates;
+    for (size_t ui_idx = 0; ui_idx < vfp32_scores.size(); ui_idx++) {
+        if (vfp32_scores[ui_idx] > fp32_conf_thresh) {
+            vpair_candidates.push_back({static_cast<int>(ui_idx), vfp32_scores[ui_idx]});
+        }
     }
 
-    std::vector<float> host_dets(m_max_boxes * 4);
-    std::vector<float> host_labels(m_max_boxes * m_num_classes);
+    std::sort(vpair_candidates.begin(), vpair_candidates.end(), [](const auto& pair_a, const auto& pair_b){
+        return pair_a.second > pair_b.second;
+    });
 
-    cudaMemcpy(host_dets.data(), outputs->dets_buffer, m_max_boxes * 4 * sizeof(float), cudaMemcpyDeviceToHost);
-    cudaMemcpy(host_labels.data(), outputs->labels_buffer, m_max_boxes * m_num_classes * sizeof(float), cudaMemcpyDeviceToHost);
+    std::vector<bool> vb_suppress(vrect_boxes.size(), false);
+    for (size_t ui_i = 0; ui_i < vpair_candidates.size(); ui_i++) {
+        int si32_idx = vpair_candidates[ui_i].first;
+        if (vb_suppress[si32_idx]) continue;
+        vsi32_keep.push_back(si32_idx);
+        for (size_t ui_j = ui_i + 1; ui_j < vpair_candidates.size(); ui_j++) {
+            int si32_jdx = vpair_candidates[ui_j].first;
+            if (computeIoU(vrect_boxes[si32_idx], vrect_boxes[si32_jdx]) > fp32_iou_thresh) {
+                vb_suppress[si32_jdx] = true;
+            }
+        }
+    }
+}
 
-    float r = std::min((float)m_target_width / orig_size.width, (float)m_target_height / orig_size.height);
-    float pad_w = (m_target_width - orig_size.width * r) / 2.0f;
-    float pad_h = (m_target_height - orig_size.height * r) / 2.0f;
+RFDetrPostprocessor::RFDetrPostprocessor(
+    int si32_num_classes, 
+    int si32_max_boxes, 
+    int si32_target_width, 
+    int si32_target_height, 
+    float fp32_conf_thresh, 
+    float fp32_nms_thresh)
+    : m_si32_num_classes(si32_num_classes), 
+      m_si32_max_boxes(si32_max_boxes), 
+      m_si32_target_width(si32_target_width), 
+      m_si32_target_height(si32_target_height), 
+      m_fp32_conf_thresh(fp32_conf_thresh), 
+      m_fp32_nms_thresh(fp32_nms_thresh) {}
 
-    std::vector<cv::Rect> bboxes;
-    std::vector<float> confidences;
-    std::vector<int> class_ids;
+std::vector<Detection> RFDetrPostprocessor::process(const std::map<std::string, void*>& mapstrpv_device_buffers, const cv::Size& size_orig) {
+    std::vector<Detection> vdet_detections;
+    auto dets_it = mapstrpv_device_buffers.find("dets");
+    auto labs_it = mapstrpv_device_buffers.find("labels");
+    if (dets_it == mapstrpv_device_buffers.end() || labs_it == mapstrpv_device_buffers.end() || 
+        !dets_it->second || !labs_it->second) {
+        std::cerr << "[Postprocessor] Error: Null output pointers" << std::endl;
+        return vdet_detections;
+    }
+    
+    void* pv_dets_buffer = dets_it->second;
+    void* pv_labs_buffer = labs_it->second;
 
-    for (int i = 0; i < m_max_boxes; ++i) {
-        int label_offset = i * m_num_classes;
-        float max_score = 0.0f;
-        int best_class = -1;
-        for (int c = 0; c < m_num_classes; ++c) {
-            float raw_score = host_labels[label_offset + c];
+    std::vector<float> vfp32_host_dets(m_si32_max_boxes * 4);
+    std::vector<float> vfp32_host_labels(m_si32_max_boxes * m_si32_num_classes);
+
+    cudaMemcpy(vfp32_host_dets.data(), pv_dets_buffer, m_si32_max_boxes * 4 * sizeof(float), cudaMemcpyDeviceToHost);
+    cudaMemcpy(vfp32_host_labels.data(), pv_labs_buffer, m_si32_max_boxes * m_si32_num_classes * sizeof(float), cudaMemcpyDeviceToHost);
+
+    float fp32_ratio = std::min((float)m_si32_target_width / size_orig.width, (float)m_si32_target_height / size_orig.height);
+    float fp32_pad_w = (m_si32_target_width - size_orig.width * fp32_ratio) / 2.0f;
+    float fp32_pad_h = (m_si32_target_height - size_orig.height * fp32_ratio) / 2.0f;
+
+    std::vector<cv::Rect> vrect_bboxes;
+    std::vector<float> vfp32_confidences;
+    std::vector<int> vsi32_class_ids;
+
+    for (int si32_i = 0; si32_i < m_si32_max_boxes; ++si32_i) {
+        int si32_label_offset = si32_i * m_si32_num_classes;
+        float fp32_max_score = 0.0f;
+        int si32_best_class = -1;
+        for (int si32_c = 0; si32_c < m_si32_num_classes; ++si32_c) {
+            float fp32_raw_score = vfp32_host_labels[si32_label_offset + si32_c];
             // Apply sigmoid activation to unnormalized logit
-            float score = 1.0f / (1.0f + std::exp(-raw_score));
-            if (score > max_score) {
-                max_score = score;
-                best_class = c;
+            float fp32_score = 1.0f / (1.0f + std::exp(-fp32_raw_score));
+            if (fp32_score > fp32_max_score) {
+                fp32_max_score = fp32_score;
+                si32_best_class = si32_c;
             }
         }
 
-        if (max_score >= m_conf_thresh) {
-            int det_offset = i * 4;
+        if (fp32_max_score >= m_fp32_conf_thresh) {
+            int si32_det_offset = si32_i * 4;
             // Scale DETR's normalized coordinates [0, 1] back to the target width and height
-            float cx = host_dets[det_offset] * m_target_width;
-            float cy = host_dets[det_offset + 1] * m_target_height;
-            float w = host_dets[det_offset + 2] * m_target_width;
-            float h = host_dets[det_offset + 3] * m_target_height;
+            float fp32_cx = vfp32_host_dets[si32_det_offset] * m_si32_target_width;
+            float fp32_cy = vfp32_host_dets[si32_det_offset + 1] * m_si32_target_height;
+            float fp32_w = vfp32_host_dets[si32_det_offset + 2] * m_si32_target_width;
+            float fp32_h = vfp32_host_dets[si32_det_offset + 3] * m_si32_target_height;
 
-            float x1_padded = cx - w / 2.0f;
-            float y1_padded = cy - h / 2.0f;
-            float x1 = (x1_padded - pad_w) / r;
-            float y1 = (y1_padded - pad_h) / r;
-            float w_orig = w / r;
-            float h_orig = h / r;
+            float fp32_x1_padded = fp32_cx - fp32_w / 2.0f;
+            float fp32_y1_padded = fp32_cy - fp32_h / 2.0f;
+            float fp32_x1 = (fp32_x1_padded - fp32_pad_w) / fp32_ratio;
+            float fp32_y1 = (fp32_y1_padded - fp32_pad_h) / fp32_ratio;
+            float fp32_w_orig = fp32_w / fp32_ratio;
+            float fp32_h_orig = fp32_h / fp32_ratio;
 
-            bboxes.emplace_back(cv::Rect(std::round(x1), std::round(y1), std::round(w_orig), std::round(h_orig)));
-            confidences.push_back(max_score);
-            class_ids.push_back(best_class);
+            vrect_bboxes.emplace_back(cv::Rect(std::round(fp32_x1), std::round(fp32_y1), std::round(fp32_w_orig), std::round(fp32_h_orig)));
+            vfp32_confidences.push_back(fp32_max_score);
+            vsi32_class_ids.push_back(si32_best_class);
         }
     }
 
-    std::vector<int> nms_indices;
-    cv::dnn::NMSBoxes(bboxes, confidences, m_conf_thresh, m_nms_thresh, nms_indices);
+    std::vector<int> vsi32_nms_indices;
+    boxNMS(vrect_bboxes, vfp32_confidences, m_fp32_conf_thresh, m_fp32_nms_thresh, vsi32_nms_indices);
 
-    for (int idx : nms_indices) {
-        Detection det;
-        det.bbox = cv::Rect2f(bboxes[idx].x, bboxes[idx].y, bboxes[idx].width, bboxes[idx].height);
-        det.confidence = confidences[idx];
-        det.class_id = class_ids[idx];
+    for (int si32_idx : vsi32_nms_indices) {
+        Detection det_obj;
+        det_obj.rect2f_bbox = cv::Rect2f(vrect_bboxes[si32_idx].x, vrect_bboxes[si32_idx].y, vrect_bboxes[si32_idx].width, vrect_bboxes[si32_idx].height);
+        det_obj.fp32_confidence = vfp32_confidences[si32_idx];
+        det_obj.si32_class_id = vsi32_class_ids[si32_idx];
         
         // Populate standard labels for COCO if available, or class index
-        det.label = "Class " + std::to_string(det.class_id);
-        detections.push_back(det);
+        det_obj.str_label = "Class " + std::to_string(det_obj.si32_class_id);
+        vdet_detections.push_back(det_obj);
     }
-    return detections;
+    return vdet_detections;
 }
 
 } // namespace trt

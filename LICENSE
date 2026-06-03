@@ -199,3 +199,8 @@
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+---
+
+EXCLUSIONS AND ASSET LICENSING:
+The Apache 2.0 License applies strictly to the source code and configuration files of this repository. Any sample video, image, or detection demo media files contained in the repository (including those sourced from the MOT17 dataset) are excluded from the Apache 2.0 License and are distributed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0) License. For details, see: https://creativecommons.org/licenses/by-nc-sa/4.0/
