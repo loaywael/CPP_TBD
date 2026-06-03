@@ -18,6 +18,6 @@ services:
     volumes:
       - .:/workspace
     environment:
-      - DISPLAY=x11
+      - DISPLAY=:0
       - QT_X11_NO_MITSHM=1
     working_dir: /workspace

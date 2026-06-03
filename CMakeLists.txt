@@ -1,5 +1,5 @@
-cmake_minimum_required(VERSION 3.14 FATAL_ERROR)
-project(TRT_Inference_Engine LANGUAGES CXX C)
+cmake_minimum_required(VERSION 3.10 FATAL_ERROR)
+project(TRTNN_Inference_Engine LANGUAGES CXX C)
 
 # Set standard C++ language compliance
 set(CMAKE_CXX_STANDARD 17)
@@ -13,9 +13,12 @@ add_compile_options(-Wall -Wextra -Wpedantic -O3 -march=native)
 find_package(CUDA REQUIRED)
 include_directories(${CUDA_INCLUDE_DIRS})
 
-# Locate OpenCV library (incorporating DNN and Video I/O modules)
+# Locate OpenCV library (incorporating core, Video I/O, and DNN modules)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc highgui videoio dnn)
 include_directories(${OpenCV_INCLUDE_DIRS})
+
+# Add project root directory to the header search paths
+include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
 # Locate TensorRT Headers and Libraries
 find_path(TENSORRT_INCLUDE_DIR NvInfer.h
@@ -37,18 +40,35 @@ include_directories(${TENSORRT_INCLUDE_DIR})
 # Threading Library resolution (POSIX Threads)
 find_package(Threads REQUIRED)
 
-# Define pipeline executable targets
-add_executable(trt_inference_pipeline
-    main.cpp
-    engine/trt_engine.cpp
-    model/rfdetr.cpp
+# Common source files used by both executables
+set(COMMON_SOURCES
+    engine/trt.cpp
     plugins/preprocessor.cpp
     plugins/postprocessor.cpp
     utils/annotations.cpp
+    utils/pipeline.cpp
 )
 
-# Connect everything under target specifications
-target_link_libraries(trt_inference_pipeline
+# 1. Live streaming pipeline (RTSP, camera streams, synthetic feeds)
+add_executable(trt_stream_pipeline
+    main_stream.cpp
+    ${COMMON_SOURCES}
+)
+target_link_libraries(trt_stream_pipeline
+    PRIVATE
+    ${OpenCV_LIBS}
+    ${CUDA_LIBRARIES}
+    ${NVINFER_LIB}
+    ${NVONNXPARSER_LIB}
+    Threads::Threads
+)
+
+# 2. Local video files & camera pipeline (sequential processing & file saving)
+add_executable(trt_video_pipeline
+    main_video.cpp
+    ${COMMON_SOURCES}
+)
+target_link_libraries(trt_video_pipeline
     PRIVATE
     ${OpenCV_LIBS}
     ${CUDA_LIBRARIES}
