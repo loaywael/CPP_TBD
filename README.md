@@ -44,24 +44,24 @@ The following benchmarks demonstrate the inference speed (frames per second) of 
 
 ```mermaid
 graph TD
-    subgraph Input Sources
+    subgraph "Input Sources"
         RTSP["RTSP Stream / Local Camera"]
         VideoFile["Local Video File (MP4/AVI)"]
         Synth["Synthetic Frames Generator"]
     end
 
-    subgraph Orchestration Targets
+    subgraph "Orchestration Targets"
         StreamProc["trt_stream_pipeline (Multi-Threaded)"]
         VideoProc["trt_video_pipeline (Sequential)"]
     end
 
-    subgraph Thread Isolation (Streaming Mode)
+    subgraph "Thread Isolation (Streaming Mode)"
         CapThread["Capture Thread (SafeQueue Push)"]
         SafeQ[("SafeQueue (Max Size: 3, Drop-Oldest)")]
         InferThread["Inference Thread (SafeQueue Pop)"]
     end
 
-    subgraph Processing Pipeline
+    subgraph "Processing Pipeline"
         Prep["RFDetrPreprocessor (Letterbox Padding)"]
         TRT["TrtEngine (TensorRT 10.x Context enqueueV3)"]
         Post["RFDetrPostprocessor (Sigmoid & NMS)"]
