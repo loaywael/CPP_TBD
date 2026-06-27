@@ -19,19 +19,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 #include "core/interfaces.hpp"
 #include "engine/trt.hpp"
 #include "utils/pipeline.hpp"
 #include "utils/annotations.hpp"
-
 #include <iostream>
 #include <chrono>
 #include <memory>
 #include <iomanip>
-#include <filesystem>
 #include <algorithm>
-
 int main(int argc, char* argv[]) {
     // Register signal handlers for cleanup
     trt::setupSignalHandlers();
@@ -80,15 +76,19 @@ int main(int argc, char* argv[]) {
     int si32_height = static_cast<int>(video_cap.get(cv::CAP_PROP_FRAME_HEIGHT));
 
     // Ensure output directory exists
-    std::filesystem::create_directories("output");
+    int ret = system("mkdir -p output");
+    (void)ret;
     
     // Construct output file path
     std::string str_out_filename;
     if (b_is_device_index) {
         str_out_filename = "camera_" + str_video_path + "_annotated.mp4";
     } else {
-        std::filesystem::path path_input(str_video_path);
-        str_out_filename = path_input.stem().string() + "_annotated.mp4";
+        size_t last_slash = str_video_path.find_last_of("/\\");
+        std::string filename = (last_slash == std::string::npos) ? str_video_path : str_video_path.substr(last_slash + 1);
+        size_t last_dot = filename.find_last_of('.');
+        std::string stem = (last_dot == std::string::npos) ? filename : filename.substr(0, last_dot);
+        str_out_filename = stem + "_annotated.mp4";
     }
     std::string str_output_path = "output/" + str_out_filename;
 

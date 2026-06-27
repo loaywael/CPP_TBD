@@ -21,10 +21,10 @@ fi
 # Determine output engine path by replacing .onnx with .engine
 ENGINE_FILE="${ONNX_FILE%.onnx}.engine"
 
-# Precision mode (default is fp16, optimized for Jetson hardware)
-PRECISION_FLAG="--fp16"
-if [ "$2" == "fp32" ]; then
-    PRECISION_FLAG=""
+# Precision mode (default is fp32 for Jetson Nano B01 Maxwell architecture)
+PRECISION_FLAG=""
+if [ "$2" == "fp16" ]; then
+    PRECISION_FLAG="--fp16"
 elif [ "$2" == "int8" ]; then
     PRECISION_FLAG="--int8"
 fi
@@ -44,6 +44,7 @@ fi
 
 $TRTEXEC_BIN --onnx="$ONNX_FILE" \
              --saveEngine="$ENGINE_FILE" \
+             --workspace=1024 \
              $PRECISION_FLAG
 
 echo ""

@@ -63,8 +63,20 @@ std::shared_ptr<TrtEngine> setupEngine(const std::string& str_engine_path, float
               << "  -> Max Queries: " << si32_max_boxes << "\n"
               << "  -> Classes:     " << si32_num_classes << "\n";
 
-    auto shptr_preprocessor = std::make_shared<RFDetrPreprocessor>(si32_input_w, si32_input_h);
-    auto shptr_postprocessor = std::make_shared<RFDetrPostprocessor>(si32_num_classes, si32_max_boxes, si32_input_w, si32_input_h, fp32_conf_thresh, fp32_iou_thresh);
+    std::shared_ptr<IPreprocessor> shptr_preprocessor;
+    std::shared_ptr<IPostprocessor> shptr_postprocessor;
+
+    std::string str_lower_path = str_engine_path;
+    std::transform(str_lower_path.begin(), str_lower_path.end(), str_lower_path.begin(), ::tolower);
+    if (str_lower_path.find("centernet") != std::string::npos || str_lower_path.find("pvt") != std::string::npos) {
+        std::cout << "[System] Detected CenterNet Architecture based on filename.\n";
+        shptr_preprocessor = std::make_shared<CenterNetPreprocessor>(si32_input_w, si32_input_h);
+        shptr_postprocessor = std::make_shared<CenterNetPostprocessor>(si32_num_classes, si32_input_w, si32_input_h, fp32_conf_thresh, fp32_iou_thresh);
+    } else {
+        std::cout << "[System] Detected RF-DETR Architecture based on filename.\n";
+        shptr_preprocessor = std::make_shared<RFDetrPreprocessor>(si32_input_w, si32_input_h);
+        shptr_postprocessor = std::make_shared<RFDetrPostprocessor>(si32_num_classes, si32_max_boxes, si32_input_w, si32_input_h, fp32_conf_thresh, fp32_iou_thresh);
+    }
 
     shptr_engine->registerPlugins(shptr_preprocessor, shptr_postprocessor);
     return shptr_engine;

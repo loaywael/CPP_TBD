@@ -1,8 +1,8 @@
 /**
  * @file trt.hpp
- * @brief TensorRT 10.x engine execution wrapper.
+ * @brief TensorRT 8.x engine execution wrapper.
  * 
- * Part of the TensorRT Inference Pipeline for RF-DETR.
+ * Part of the TensorRT Inference Pipeline.
  * 
  * @author Loay Wael (loaywael@github.com)
  * @date 2026
@@ -71,6 +71,7 @@ private:
 
     void* m_pv_input_buffer = nullptr;
     std::map<std::string, void*> m_mapstrpv_output_buffers;
+    std::vector<void*> m_vpv_bindings;
     
     std::string m_str_input_name;
     int m_si32_input_width = 512;

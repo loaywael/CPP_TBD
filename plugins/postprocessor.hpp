@@ -1,8 +1,8 @@
 /**
  * @file postprocessor.hpp
- * @brief RF-DETR Postprocessor component executing bounding box rescaling, sigmoid activations, and Non-Maximum Suppression.
+ * @brief CenterNet Postprocessor component executing bounding box rescaling, sigmoid activations, and Non-Maximum Suppression.
  * 
- * Part of the TensorRT Inference Pipeline for RF-DETR.
+ * Part of the TensorRT Inference Pipeline for CenterNet.
  * 
  * @author Loay Wael (loaywael@github.com)
  * @date 2026
@@ -27,6 +27,21 @@
 
 namespace trt {
 
+
+class CenterNetPostprocessor : public IPostprocessor {
+public:
+    CenterNetPostprocessor(int si32_num_classes = 80, int si32_target_width = 640, int si32_target_height = 640, float fp32_conf_thresh = 0.25f, float fp32_nms_thresh = 0.45f);
+    ~CenterNetPostprocessor() override = default;
+    std::vector<Detection> process(const std::map<std::string, void*>& mapstrpv_device_buffers, const cv::Size& size_orig) override;
+
+private:
+    int m_si32_num_classes;
+    int m_si32_target_width;
+    int m_si32_target_height;
+    float m_fp32_conf_thresh;
+    float m_fp32_nms_thresh;
+    int m_si32_top_k;
+};
 
 class RFDetrPostprocessor : public IPostprocessor {
 public:

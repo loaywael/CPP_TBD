@@ -1,8 +1,8 @@
 /**
  * @file postprocessor.cpp
- * @brief RF-DETR Postprocessor component implementation containing box processing and custom NMS algorithms.
+ * @brief CenterNet Postprocessor component implementation containing box processing and custom NMS algorithms.
  * 
- * Part of the TensorRT Inference Pipeline for RF-DETR.
+ * Part of the TensorRT Inference Pipeline for CenterNet.
  * 
  * @author Loay Wael (loaywael@github.com)
  * @date 2026
@@ -24,6 +24,7 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <queue>
 
 namespace trt {
 
@@ -77,6 +78,159 @@ void boxNMS(
             }
         }
     }
+}
+
+inline float sigmoid(float x) {
+    return 1.0f / (1.0f + std::exp(-x));
+}
+
+CenterNetPostprocessor::CenterNetPostprocessor(
+    int si32_num_classes, 
+    int si32_target_width, 
+    int si32_target_height, 
+    float fp32_conf_thresh, 
+    float fp32_nms_thresh)
+    : m_si32_num_classes(si32_num_classes), 
+      m_si32_target_width(si32_target_width), 
+      m_si32_target_height(si32_target_height), 
+      m_fp32_conf_thresh(fp32_conf_thresh), 
+      m_fp32_nms_thresh(fp32_nms_thresh),
+      m_si32_top_k(100) {}
+
+std::vector<Detection> CenterNetPostprocessor::process(const std::map<std::string, void*>& mapstrpv_device_buffers, const cv::Size& size_orig) {
+    std::vector<Detection> vdet_detections;
+    
+    auto heatmap_it = mapstrpv_device_buffers.find("heatmap");
+    auto wh_it = mapstrpv_device_buffers.find("wh");
+    auto offset_it = mapstrpv_device_buffers.find("offset");
+    auto quality_it = mapstrpv_device_buffers.find("quality");
+    
+    if (heatmap_it == mapstrpv_device_buffers.end() || wh_it == mapstrpv_device_buffers.end() ||
+        offset_it == mapstrpv_device_buffers.end() || quality_it == mapstrpv_device_buffers.end()) {
+        std::cerr << "[Postprocessor] Error: Missing one or more required tensors (heatmap, wh, offset, quality)" << std::endl;
+        return vdet_detections;
+    }
+    
+    int si32_down_ratio = 4;
+    int si32_H = m_si32_target_height / si32_down_ratio;
+    int si32_W = m_si32_target_width / si32_down_ratio;
+    int si32_spatial_size = si32_H * si32_W;
+    
+    std::vector<float> vfp32_heatmap(m_si32_num_classes * si32_spatial_size);
+    std::vector<float> vfp32_wh(2 * si32_spatial_size);
+    std::vector<float> vfp32_offset(2 * si32_spatial_size);
+    std::vector<float> vfp32_quality(si32_spatial_size);
+    
+    cudaMemcpy(vfp32_heatmap.data(), heatmap_it->second, vfp32_heatmap.size() * sizeof(float), cudaMemcpyDeviceToHost);
+    cudaMemcpy(vfp32_wh.data(), wh_it->second, vfp32_wh.size() * sizeof(float), cudaMemcpyDeviceToHost);
+    cudaMemcpy(vfp32_offset.data(), offset_it->second, vfp32_offset.size() * sizeof(float), cudaMemcpyDeviceToHost);
+    cudaMemcpy(vfp32_quality.data(), quality_it->second, vfp32_quality.size() * sizeof(float), cudaMemcpyDeviceToHost);
+
+    struct Peak {
+        float score;
+        int class_id;
+        int x;
+        int y;
+    };
+    
+    auto comp = [](const Peak& a, const Peak& b) {
+        return a.score > b.score;
+    };
+    std::priority_queue<Peak, std::vector<Peak>, decltype(comp)> pq_topk(comp);
+
+    for (int c = 0; c < m_si32_num_classes; ++c) {
+        const float* fp32_channel = vfp32_heatmap.data() + c * si32_spatial_size;
+        // Skip borders to avoid boundary checks entirely (extremely fast 3x3 Max Pool)
+        for (int y = 1; y < si32_H - 1; ++y) {
+            int row_offset = y * si32_W;
+            for (int x = 1; x < si32_W - 1; ++x) {
+                int idx = row_offset + x;
+                float fp32_val = fp32_channel[idx];
+                if (fp32_val < m_fp32_conf_thresh) continue;
+                
+                // O(1) unrolled 3x3 max pooling without bounds checks
+                if (fp32_channel[idx - si32_W - 1] > fp32_val) continue;
+                if (fp32_channel[idx - si32_W]     > fp32_val) continue;
+                if (fp32_channel[idx - si32_W + 1] > fp32_val) continue;
+                if (fp32_channel[idx - 1]          > fp32_val) continue;
+                if (fp32_channel[idx + 1]          > fp32_val) continue;
+                if (fp32_channel[idx + si32_W - 1] > fp32_val) continue;
+                if (fp32_channel[idx + si32_W]     > fp32_val) continue;
+                if (fp32_channel[idx + si32_W + 1] > fp32_val) continue;
+                
+                if (pq_topk.size() < (size_t)m_si32_top_k) {
+                    pq_topk.push({fp32_val, c, x, y});
+                } else if (fp32_val > pq_topk.top().score) {
+                    pq_topk.pop();
+                    pq_topk.push({fp32_val, c, x, y});
+                }
+            }
+        }
+    }
+    
+    std::vector<Peak> v_peaks;
+    while (!pq_topk.empty()) {
+        v_peaks.push_back(pq_topk.top());
+        pq_topk.pop();
+    }
+    
+    float fp32_ratio = std::min((float)m_si32_target_width / size_orig.width, (float)m_si32_target_height / size_orig.height);
+    float fp32_pad_w = (m_si32_target_width - size_orig.width * fp32_ratio) / 2.0f;
+    float fp32_pad_h = (m_si32_target_height - size_orig.height * fp32_ratio) / 2.0f;
+
+    std::vector<cv::Rect> vrect_bboxes;
+    std::vector<float> vfp32_confidences;
+    std::vector<int> vsi32_class_ids;
+
+    for (const Peak& peak : v_peaks) {
+        int idx = peak.y * si32_W + peak.x;
+        
+        float fp32_score = peak.score;
+        float fp32_quality_val = vfp32_quality[idx];
+        float fp32_final_score = std::sqrt(fp32_score * fp32_quality_val);
+        
+        if (fp32_final_score >= m_fp32_conf_thresh) {
+            float fp32_offset_x = vfp32_offset[0 * si32_spatial_size + idx];
+            float fp32_offset_y = vfp32_offset[1 * si32_spatial_size + idx];
+            
+            float fp32_cx_grid = peak.x + fp32_offset_x;
+            float fp32_cy_grid = peak.y + fp32_offset_y;
+            
+            float fp32_w_grid = vfp32_wh[0 * si32_spatial_size + idx];
+            float fp32_h_grid = vfp32_wh[1 * si32_spatial_size + idx];
+            
+            float fp32_x1_grid = fp32_cx_grid - fp32_w_grid / 2.0f;
+            float fp32_y1_grid = fp32_cy_grid - fp32_h_grid / 2.0f;
+            
+            float fp32_x1_padded = fp32_x1_grid * si32_down_ratio;
+            float fp32_y1_padded = fp32_y1_grid * si32_down_ratio;
+            float fp32_w_padded = fp32_w_grid * si32_down_ratio;
+            float fp32_h_padded = fp32_h_grid * si32_down_ratio;
+            
+            float fp32_x1 = (fp32_x1_padded - fp32_pad_w) / fp32_ratio;
+            float fp32_y1 = (fp32_y1_padded - fp32_pad_h) / fp32_ratio;
+            float fp32_w_orig = fp32_w_padded / fp32_ratio;
+            float fp32_h_orig = fp32_h_padded / fp32_ratio;
+            
+            vrect_bboxes.emplace_back(cv::Rect(std::round(fp32_x1), std::round(fp32_y1), std::round(fp32_w_orig), std::round(fp32_h_orig)));
+            vfp32_confidences.push_back(fp32_final_score);
+            vsi32_class_ids.push_back(peak.class_id);
+        }
+    }
+
+    std::vector<int> vsi32_nms_indices;
+    boxNMS(vrect_bboxes, vfp32_confidences, m_fp32_conf_thresh, m_fp32_nms_thresh, vsi32_nms_indices);
+
+    for (int si32_idx : vsi32_nms_indices) {
+        Detection det_obj;
+        det_obj.rect2f_bbox = cv::Rect2f(vrect_bboxes[si32_idx].x, vrect_bboxes[si32_idx].y, vrect_bboxes[si32_idx].width, vrect_bboxes[si32_idx].height);
+        det_obj.fp32_confidence = vfp32_confidences[si32_idx];
+        det_obj.si32_class_id = vsi32_class_ids[si32_idx];
+        
+        det_obj.str_label = "Class " + std::to_string(det_obj.si32_class_id);
+        vdet_detections.push_back(det_obj);
+    }
+    return vdet_detections;
 }
 
 RFDetrPostprocessor::RFDetrPostprocessor(
@@ -164,7 +318,6 @@ std::vector<Detection> RFDetrPostprocessor::process(const std::map<std::string, 
         det_obj.fp32_confidence = vfp32_confidences[si32_idx];
         det_obj.si32_class_id = vsi32_class_ids[si32_idx];
         
-        // Populate standard labels for COCO if available, or class index
         det_obj.str_label = "Class " + std::to_string(det_obj.si32_class_id);
         vdet_detections.push_back(det_obj);
     }
