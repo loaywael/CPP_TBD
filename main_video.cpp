@@ -2,7 +2,7 @@
  * @file main_video.cpp
  * @brief Entry point for the sequential local video processing pipeline (annotating and saving mp4 files).
  * 
- * Part of the TensorRT Inference Pipeline for RF-DETR.
+ * Application layer for the TensorRT Inference Pipeline.
  * 
  * @author Loay Wael (loaywael@github.com)
  * @date 2026
@@ -28,12 +28,14 @@
 #include <memory>
 #include <iomanip>
 #include <algorithm>
+#include <fstream>
+#include <map>
 int main(int argc, char* argv[]) {
     // Register signal handlers for cleanup
     trt::setupSignalHandlers();
 
     std::cout << "========================================================================\n";
-    std::cout << "        TensorRT 10.X C++ Local Video Processing (Sequential)           \n";
+    std::cout << "        TensorRT 8.x C++ Local Video Processing (Sequential)            \n";
     std::cout << "========================================================================\n";
 
     std::string str_engine_path = "model.engine";
@@ -94,6 +96,16 @@ int main(int argc, char* argv[]) {
 
     std::cout << "[System] Saving annotated video to: " << str_output_path << " (" << si32_width << "x" << si32_height << " @ " << fp64_video_fps << " FPS)\n";
 
+    // Load class labels for console printing
+    std::vector<std::string> labels;
+    std::ifstream file_labels("deepstream/labels.txt");
+    if (file_labels.is_open()) {
+        std::string line;
+        while (std::getline(file_labels, line)) {
+            if (!line.empty()) labels.push_back(line);
+        }
+    }
+
     cv::VideoWriter video_writer(
         str_output_path,
         cv::VideoWriter::fourcc('m', 'p', '4', 'v'),
@@ -133,14 +145,27 @@ int main(int argc, char* argv[]) {
         double fp64_latency_ms = std::chrono::duration<double, std::ratio<1, 1000>>(time_end_infer - time_start_infer).count();
         fp64_total_latency_ms += fp64_latency_ms;
 
-        // Print detections to console if any are found
+        // Print detections summary to console
+        std::map<int, int> class_counts;
         for (const auto& det_obj : vdet_detections) {
-            std::cout << "  -> [Sequential] Frame #" << frame_obj.si64_frame_id 
-                      << " | Detected: Class " << det_obj.si32_class_id 
-                      << " | Conf: " << std::fixed << std::setprecision(2) << det_obj.fp32_confidence
-                      << " | Box: [" << det_obj.rect2f_bbox.x << ", " << det_obj.rect2f_bbox.y 
-                      << ", " << det_obj.rect2f_bbox.width << ", " << det_obj.rect2f_bbox.height << "]\n";
+            class_counts[det_obj.si32_class_id]++;
         }
+        
+        std::cout << "\n========================================\n";
+        std::cout << "[Sequential] Frame #" << frame_obj.si64_frame_id << " Summary:\n";
+        if (class_counts.empty()) {
+            std::cout << "  No detections.\n";
+        } else {
+            std::cout << "  ";
+            for (auto const& pair : class_counts) {
+                int cls_id = pair.first;
+                int count = pair.second;
+                std::string cls_name = (cls_id >= 0 && cls_id < (int)labels.size()) ? labels[cls_id] : "Class " + std::to_string(cls_id);
+                std::cout << cls_name << ": " << count << " | ";
+            }
+            std::cout << "\n";
+        }
+        std::cout << "========================================\n";
 
         // Draw bounding boxes on the frame
         trt::drawDetections(frame_obj.mat_image, vdet_detections);

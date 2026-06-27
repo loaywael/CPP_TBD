@@ -1,8 +1,8 @@
 /**
  * @file pipeline.hpp
- * @brief Common helper functions for signal handling, pipeline configuration, and stream classification.
+ * @brief Application-layer pipeline configurator and stream classification utilities.
  * 
- * Part of the TensorRT Inference Pipeline for RF-DETR.
+ * Defines factory methods and application-specific logic for assembling the TensorRT Inference Pipeline.
  * 
  * @author Loay Wael (loaywael@github.com)
  * @date 2026

@@ -1,0 +1,28 @@
+# Use official NVIDIA DeepStream L4T container for Jetson Nano B01 (JetPack 4.6.1, TensorRT 8.2, DeepStream 6.0.1)
+FROM nvcr.io/nvidia/deepstream-l4t:6.0.1-samples
+
+# Avoid interactive prompts during apt installs
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install only necessary C++ building tools, OpenCV, and FFmpeg (DeepStream/GStreamer is already pre-installed)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    git \
+    pkg-config \
+    gdb \
+    curl \
+    libopencv-dev \
+    libavcodec-dev \
+    libavformat-dev \
+    libswscale-dev \
+    libavutil-dev \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Consolidate environment variables to reduce image layers
+# - CXXFLAGS: Compiler optimization
+ENV CXXFLAGS="-O3 -march=native"
+
+WORKDIR /workspace
+CMD ["/bin/bash"]

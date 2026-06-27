@@ -2,20 +2,24 @@
 set -e
 
 echo "================================================================"
-echo "          RF-DETR to ONNX Model Export Script"
+echo "          YOLO to ONNX Model Export Script"
 echo "================================================================"
 
-MODEL_TYPE="small"
+MODEL_NAME="yolo11n"
 if [ ! -z "$1" ]; then
-    MODEL_TYPE="$1"
+    MODEL_NAME="$1"
 fi
 
-echo ""
-echo "[Export] Exporting RF-DETR ($MODEL_TYPE) to ONNX via extra/export_onnx.py..."
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
-python3 "$SCRIPT_DIR/../extra/export_rfdetr_onnx.py" "$MODEL_TYPE"
+# Default parameters
+IMGSZ=640
+OPSET=13
 
-ONNX_FILE="build/output/rfdetr_${MODEL_TYPE}.onnx"
+echo ""
+echo "[Export] Exporting YOLO ($MODEL_NAME) to ONNX with imgsz=$IMGSZ, opset=$OPSET..."
+SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
+python3 "$SCRIPT_DIR/export_yolo_onnx.py" --model "$MODEL_NAME" --imgsz $IMGSZ --opset $OPSET
+
+ONNX_FILE="build/output/${MODEL_NAME}.onnx"
 
 if [ ! -f "$ONNX_FILE" ]; then
     echo "[Error] $ONNX_FILE not found. Python export failed."

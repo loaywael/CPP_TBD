@@ -1,23 +1,44 @@
 services:
-  inference-engine:
+  deepstream:
     build:
       context: .
       dockerfile: DockerFile
-    container_name: trt_inference_engine
+    container_name: deepstream_inference
+    runtime: nvidia
     network_mode: host
     ipc: host
     tty: true
     stdin_open: true
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [ gpu, compute, utility ]
     volumes:
       - .:/workspace
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - /tmp/argus_socket:/tmp/argus_socket
     environment:
-      - DISPLAY=:0
+      - DISPLAY=${DISPLAY:-:0.0}
       - QT_X11_NO_MITSHM=1
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+    working_dir: /workspace
+
+  opencv-cuda:
+    build:
+      context: .
+      dockerfile: Dockerfile.opencv
+    container_name: opencv_cuda_inference
+    runtime: nvidia
+    network_mode: host
+    ipc: host
+    tty: true
+    stdin_open: true
+    volumes:
+      - .:/workspace
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - /tmp/argus_socket:/tmp/argus_socket
+      - /usr/include/aarch64-linux-gnu:/usr/include/aarch64-linux-gnu:ro
+      - /usr/local/cuda/include:/usr/local/cuda/include:ro
+    environment:
+      - DISPLAY=${DISPLAY:-:0.0}
+      - QT_X11_NO_MITSHM=1
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
     working_dir: /workspace

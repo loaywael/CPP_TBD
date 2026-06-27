@@ -2,7 +2,7 @@
  * @file main_stream.cpp
  * @brief Entry point for the multi-threaded real-time streaming pipeline (RTSP, local cameras, synthetic feeds).
  * 
- * Part of the TensorRT Inference Pipeline for RF-DETR.
+ * Application layer for the TensorRT Inference Pipeline.
  * 
  * @author Loay Wael (loaywael@github.com)
  * @date 2026
@@ -196,7 +196,7 @@ int main(int argc, char* argv[]) {
     trt::setupSignalHandlers();
 
     std::cout << "========================================================================\n";
-    std::cout << "        TensorRT 10.X C++ Live Streaming Pipeline (Multi-Threaded)       \n";
+    std::cout << "        TensorRT 8.x C++ Live Streaming Pipeline (Multi-Threaded)       \n";
     std::cout << "========================================================================\n";
 
     std::string str_engine_path = "model.engine";

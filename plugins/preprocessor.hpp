@@ -1,8 +1,8 @@
 /**
  * @file preprocessor.hpp
- * @brief CenterNet Preprocessor component executing frame resizing, padding, and GPU memory upload.
+ * @brief YOLO11 Preprocessor component executing frame resizing, padding, and GPU memory upload for Jetson Nano B01.
  * 
- * Part of the TensorRT Inference Pipeline for CenterNet.
+ * Preprocessor of the TensorRT Inference Pipeline for YOLO11.
  * 
  * @author Loay Wael (loaywael@github.com)
  * @date 2026
@@ -26,28 +26,21 @@
 
 namespace trt {
 
-class CenterNetPreprocessor : public IPreprocessor {
+class YoloPreprocessor : public IPreprocessor {
 public:
-    CenterNetPreprocessor(int si32_target_width = 640, int si32_target_height = 640);
-    ~CenterNetPreprocessor() override = default;
+    YoloPreprocessor(int si32_target_width = 640, int si32_target_height = 640);
+    ~YoloPreprocessor() override = default;
 
     bool process(const Frame& frame_input, void* pv_device_buffer, cudaStream_t stream = nullptr) override;
 
 private:
     int m_si32_target_width;
     int m_si32_target_height;
-};
 
-class RFDetrPreprocessor : public IPreprocessor {
-public:
-    RFDetrPreprocessor(int si32_target_width = 640, int si32_target_height = 640);
-    ~RFDetrPreprocessor() override = default;
-
-    bool process(const Frame& frame_input, void* pv_device_buffer, cudaStream_t stream = nullptr) override;
-
-private:
-    int m_si32_target_width;
-    int m_si32_target_height;
+    cv::Mat resizeAndPad(const cv::Mat& mat_input) const;
+    cv::Mat normalizeAndConvert(const cv::Mat& mat_padded) const;
+    void hwcToChw(const cv::Mat& mat_float, cv::Mat& mat_chw) const;
+    bool uploadToDevice(const cv::Mat& mat_chw, void* pv_device_buffer, cudaStream_t stream) const;
 };
 
 } // namespace trt

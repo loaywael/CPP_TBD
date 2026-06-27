@@ -1,8 +1,8 @@
 /**
  * @file pipeline.cpp
- * @brief Common helper functions implementation for setting up the TensorRT engine and signal handlers.
+ * @brief Application-layer pipeline implementation for constructing specific detection pipelines.
  * 
- * Part of the TensorRT Inference Pipeline for RF-DETR.
+ * Responsible for instantiating the specific preprocessors, postprocessors, and engine wrappers.
  * 
  * @author Loay Wael (loaywael@github.com)
  * @date 2026
@@ -66,17 +66,9 @@ std::shared_ptr<TrtEngine> setupEngine(const std::string& str_engine_path, float
     std::shared_ptr<IPreprocessor> shptr_preprocessor;
     std::shared_ptr<IPostprocessor> shptr_postprocessor;
 
-    std::string str_lower_path = str_engine_path;
-    std::transform(str_lower_path.begin(), str_lower_path.end(), str_lower_path.begin(), ::tolower);
-    if (str_lower_path.find("centernet") != std::string::npos || str_lower_path.find("pvt") != std::string::npos) {
-        std::cout << "[System] Detected CenterNet Architecture based on filename.\n";
-        shptr_preprocessor = std::make_shared<CenterNetPreprocessor>(si32_input_w, si32_input_h);
-        shptr_postprocessor = std::make_shared<CenterNetPostprocessor>(si32_num_classes, si32_input_w, si32_input_h, fp32_conf_thresh, fp32_iou_thresh);
-    } else {
-        std::cout << "[System] Detected RF-DETR Architecture based on filename.\n";
-        shptr_preprocessor = std::make_shared<RFDetrPreprocessor>(si32_input_w, si32_input_h);
-        shptr_postprocessor = std::make_shared<RFDetrPostprocessor>(si32_num_classes, si32_max_boxes, si32_input_w, si32_input_h, fp32_conf_thresh, fp32_iou_thresh);
-    }
+    std::cout << "[System] Initializing YOLO11 Architecture for Jetson Nano B01...\n";
+    shptr_preprocessor = std::make_shared<YoloPreprocessor>(si32_input_w, si32_input_h);
+    shptr_postprocessor = std::make_shared<YoloPostprocessor>(si32_num_classes, si32_max_boxes, si32_input_w, si32_input_h, fp32_conf_thresh, fp32_iou_thresh);
 
     shptr_engine->registerPlugins(shptr_preprocessor, shptr_postprocessor);
     return shptr_engine;

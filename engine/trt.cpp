@@ -1,6 +1,6 @@
 /**
  * @file trt.cpp
- * @brief Implementation of the TrtEngine execution wrapper targeting TensorRT 8.x exclusively.
+ * @brief Implementation of the generic TrtEngine execution wrapper.
  * 
  * Part of the TensorRT Inference Pipeline.
  * 
@@ -122,13 +122,7 @@ bool TrtEngine::allocateBuffers() {
         } else {
             m_mapstrpv_output_buffers[pc_name] = pv_dev_ptr;
             std::string str_name(pc_name);
-            if (str_name == "dets") {
-                if (dims.nbDims >= 2) m_si32_max_boxes = dims.d[1];
-            } else if (str_name == "labels") {
-                if (dims.nbDims >= 3) m_si32_num_classes = dims.d[2];
-            } else if (str_name == "heatmap") {
-                if (dims.nbDims >= 4) m_si32_num_classes = dims.d[1];
-            } else if (str_name == "output0" || str_name == "output") {
+            if (str_name == "output0" || str_name == "output") {
                 if (dims.nbDims >= 3) {
                     m_si32_num_classes = dims.d[1] - 4; // Assuming YOLO format [1, num_classes+4, max_boxes]
                     m_si32_max_boxes = dims.d[2];

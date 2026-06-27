@@ -1,0 +1,25 @@
+# Use official NVIDIA-optimized OpenCV container pre-compiled with CUDA and GStreamer for JetPack 4.6.1 (L4T r32.7.1)
+FROM dustynv/opencv:r32.7.1
+
+# Avoid interactive prompts during apt installs
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install C++ development tools, GStreamer development libraries, and TensorRT headers
+# (OpenCV with CUDA & GStreamer support is already pre-installed in the base image)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    git \
+    pkg-config \
+    gdb \
+    curl \
+    ca-certificates \
+    libgstreamer1.0-dev \
+    libgstreamer-plugins-base1.0-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Optimize C++ compiler flags for the Jetson ARM Cortex-A57 CPU
+ENV CXXFLAGS="-O3 -march=native"
+
+WORKDIR /workspace
+CMD ["/bin/bash"]

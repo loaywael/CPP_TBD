@@ -1,6 +1,6 @@
 /**
  * @file trt.hpp
- * @brief TensorRT 8.x engine execution wrapper.
+ * @brief Generic TensorRT engine execution wrapper.
  * 
  * Part of the TensorRT Inference Pipeline.
  * 
